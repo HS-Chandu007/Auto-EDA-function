@@ -1,0 +1,232 @@
+import numpy as np
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+def auto_eda(
+        df,
+        n_cols: int = 2, 
+        plot_type: str = 'hist',
+        max_features: int | None = None,
+        max_unique_for_count: int = 15,
+        figsize_per_row: float = 3,
+        pair_max_features: int | None = 5,
+        target: str | None = None,
+        sample_threshold: int = 50000,
+        sample_size: int = 10000,
+    ):
+    
+    
+    print("Auto-EDA Function Running.")
+    pt = plot_type.lower()   # normalize once
+
+    
+    if pt == 'pairplot':
+        # numeric cols
+        num_cols = df.select_dtypes(include=np.number).columns.tolist()
+        if len(num_cols) == 0:
+            raise ValueError("No numeric columns available for pairplot.")
+
+        # limit number of features for pairplot
+        if (pair_max_features is not None) and (len(num_cols) > pair_max_features):
+            num_cols = num_cols[:pair_max_features]
+            print(f"Using these numeric columns for pairplot: {num_cols}")
+
+        # sampling for big data
+        if len(df) > sample_threshold:
+            df_small = df.sample(n=min(sample_size, len(df)), random_state=42)
+            print(f"Sampling {len(df_small)} rows for pairplot (dataset too large).")
+        else:
+            df_small = df
+
+        # columns to include
+        plot_cols = num_cols.copy()
+
+        # optional hue
+        hue = None
+        if target is not None and target in df_small.columns:
+            target_series = df_small[target]
+            if (target_series.dtype == 'object') or (target_series.nunique() <= 20):
+                hue = target
+                if target not in plot_cols:
+                    plot_cols.append(target)
+                print(f"Using '{target}' as hue in pairplot.")
+
+        sns.pairplot(df_small[plot_cols], hue=hue)
+        plt.show()
+        return  # important: skip rest of function
+
+    if pt in ['hist', 'box', 'violin', 'bar']:
+        # numeric columns
+        cols = df.select_dtypes(include=np.number).columns.tolist()
+        if len(cols) == 0:
+            raise ValueError("No numeric columns found for this plot type.")
+
+        if (max_features is not None) and (len(cols) > max_features):
+            cols = cols[:max_features]
+            print(f"Plotting using numeric columns (truncated): {cols}")
+
+    elif pt == 'count':
+        # categorical columns
+        cat_cols = df.select_dtypes(include=['object', 'category', 'bool']).columns.tolist()
+        if len(cat_cols) == 0:
+            raise ValueError("No categorical columns found for count plot.")
+
+        cols = []
+        skipped = []
+
+        for col in cat_cols:
+            n_unique = df[col].nunique(dropna=True)
+            if n_unique <= max_unique_for_count:
+                cols.append(col)
+            else:
+                skipped.append((col, n_unique))
+
+        if skipped:
+            print("Skipping high-cardinality columns for countplot (too many unique values):")
+            for c, n_u in skipped:
+                print(f"  - {c}: {n_u} unique values")
+
+        if len(cols) == 0:
+            raise ValueError(
+                f"No categorical columns with <= {max_unique_for_count} unique values for countplot."
+            )
+
+        if (max_features is not None) and (len(cols) > max_features):
+            cols = cols[:max_features]
+            print(f"Plotting using categorical columns (truncated): {cols}")
+
+    elif pt == 'target':
+        if target is None or target not in df.columns:
+            raise ValueError("For plot_type='target', you must provide a valid target column name.")
+
+        # separate numeric / categorical features excluding target itself
+        num_cols = df.select_dtypes(include=np.number).columns.tolist()
+        if target in num_cols:
+            num_cols.remove(target)
+
+        cat_cols = df.select_dtypes(include=['object', 'category', 'bool']).columns.tolist()
+        if target in cat_cols:
+            cat_cols.remove(target)
+
+        cols = num_cols + cat_cols
+        if len(cols) == 0:
+            raise ValueError("No features available for target-based plots.")
+
+        if (max_features is not None) and (len(cols) > max_features):
+            cols = cols[:max_features]
+            print(f"Target plots will use (truncated): {cols}")
+    else:
+        raise ValueError(f"Unsupported plot_type: {plot_type}")
+
+    n_features = len(cols)
+    n_rows = (n_features + n_cols - 1) // n_cols
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(12, n_rows * figsize_per_row))
+    axes = np.array(axes).reshape(-1)
+
+    for idx, col in enumerate(cols):
+        ax = axes[idx]
+
+        if pt == 'hist':
+            sns.histplot(
+                data=df[col],
+                kde=True,
+                ax=ax
+            )
+            ax.set_title(f"Distribution of {col}")
+            ax.set_ylabel("Count")
+
+        elif pt == 'box':
+            sns.boxplot(
+                y=df[col],
+                ax=ax
+            )
+            ax.set_title(f"Box plot of {col}")
+
+        elif pt == 'violin':
+            sns.violinplot(
+                y=df[col],
+                ax=ax
+            )
+            ax.set_title(f"Violin plot of {col}")
+
+        elif pt == 'bar':
+            sns.barplot(
+                x=df.index,
+                y=df[col],
+                ax=ax
+            )
+            ax.set_title(f"Bar plot of {col}")
+
+        elif pt == 'count':
+            sns.countplot(
+                x=df[col],
+                ax=ax
+            )
+            ax.set_title(f"Count plot of {col}")
+            ax.tick_params(axis='x', rotation=45)
+
+        elif pt == 'target':
+            if target is None:
+                raise ValueError("target must be provided for plot_type='target'.")
+
+            t = df[target]
+            x = df[col]
+
+            target_is_numeric = np.issubdtype(t.dtype, np.number)
+            feature_is_numeric = np.issubdtype(x.dtype, np.number)
+
+            # 1) numeric feature vs numeric target -> scatter
+            if target_is_numeric and feature_is_numeric:
+                sns.scatterplot(
+                    x=x,
+                    y=t,
+                    ax=ax
+                )
+                ax.set_xlabel(col)
+                ax.set_ylabel(target)
+                ax.set_title(f"{col} vs {target}")
+
+            # 2) categorical feature vs numeric target -> boxplot
+            elif target_is_numeric and not feature_is_numeric:
+                sns.boxplot(
+                    x=x,
+                    y=t,
+                    ax=ax
+                )
+                ax.set_xlabel(col)
+                ax.set_ylabel(target)
+                ax.set_title(f"{target} by {col}")
+                ax.tick_params(axis='x', rotation=45)
+
+            # 3) numeric feature vs categorical target -> boxplot
+            elif not target_is_numeric and feature_is_numeric:
+                sns.boxplot(
+                    x=t,
+                    y=x,
+                    ax=ax
+                )
+                ax.set_xlabel(target)
+                ax.set_ylabel(col)
+                ax.set_title(f"{col} by {target}")
+                ax.tick_params(axis='x', rotation=45)
+
+            # 4) both categorical -> countplot with hue
+            else:
+                sns.countplot(
+                    x=x,
+                    hue=t,
+                    ax=ax
+                )
+                ax.set_xlabel(col)
+                ax.set_ylabel("Count")
+                ax.set_title(f"{col} vs {target} (count with hue)")
+                ax.tick_params(axis='x', rotation=45)
+
+    # turn off unused axes
+    last_idx = len(cols) - 1
+    for k in range(last_idx + 1, len(axes)):
+        axes[k].axis('off')
+
+    plt.tight_layout()
+    plt.show()
